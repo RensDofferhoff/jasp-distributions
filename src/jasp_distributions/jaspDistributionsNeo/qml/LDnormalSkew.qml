@@ -76,7 +76,6 @@ Form
 	{
 		distributionName		: "Skew Normal"
 		formula					: "ξ = " + xi.value + ", ω = " + omega.value +  ", α = " + alpha.value
-		enabled					: dataSetInfo.dataAvailable
 	}
 
 	LD.LDEstimateParameters { enabled: dataSetInfo.dataAvailable }

@@ -81,7 +81,6 @@ Form
 	{
 		distributionName		: "Gompertz"
 		formula					: shape.label + " = " + shape.value + ", " + scale.label + " = " + scale.value
-		enabled					: dataSetInfo.dataAvailable
 	}
 
 	LD.LDEstimateParameters { enabled: dataSetInfo.dataAvailable }

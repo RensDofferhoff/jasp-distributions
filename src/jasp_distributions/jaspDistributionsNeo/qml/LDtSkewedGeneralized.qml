@@ -68,7 +68,6 @@ Form
 	{
 		distributionName		: "Skewed generalized t"
 		formula					: "μ = " + mu.value + ", σ = " + sigma.value + ", λ = " + lambda.value + ", p = " + p.value + ", q = " + q.value
-		enabled					: dataSetInfo.dataAvailable
 	}
 
 	LD.LDEstimateParameters { enabled: dataSetInfo.dataAvailable }

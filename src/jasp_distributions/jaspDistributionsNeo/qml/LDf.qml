@@ -71,7 +71,6 @@ Form
 	{
 		distributionName		: "f"
 		formula					: "df 1 = " + df1.value + ", df 2 = " + df2.value + ", ncp = " + ncp.value
-		enabled					: dataSetInfo.dataAvailable
 	}
 
 	LD.LDEstimateParameters { enabled: dataSetInfo.dataAvailable }

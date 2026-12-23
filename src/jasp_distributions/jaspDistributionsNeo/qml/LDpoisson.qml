@@ -100,7 +100,6 @@ Form
 		histogramIsBarPlot		: true
 		allowOnlyScaleColumns	: true
 		suggestScaleColumns		: true
-		enabled					: dataSetInfo.dataAvailable
 	}
 
 	LD.LDEstimateParameters { enabled: dataSetInfo.dataAvailable }

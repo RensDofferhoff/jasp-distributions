@@ -70,7 +70,6 @@ Form
 	{
 		distributionName		: "Fréchet"
 		formula					: shape.label + " = " + shape.value + ", " + location.label + " = " + location.value + ", " + scale.label + " = " + scale.value
-		enabled					: dataSetInfo.dataAvailable
 	}
 
 	LD.LDEstimateParameters { enabled: dataSetInfo.dataAvailable }

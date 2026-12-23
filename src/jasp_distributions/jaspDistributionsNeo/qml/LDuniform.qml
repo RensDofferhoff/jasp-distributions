@@ -65,7 +65,6 @@ Form
 	{
 		distributionName	: "Uniform"
 		formula				: "a = " + lowerBound.value + ", b = " + upperBound.value
-		enabled				: dataSetInfo.dataAvailable
 	}
 
 	LD.LDEstimateParameters { enabled: dataSetInfo.dataAvailable; includeSE: false }

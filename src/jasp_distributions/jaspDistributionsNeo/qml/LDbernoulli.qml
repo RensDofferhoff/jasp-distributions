@@ -90,7 +90,6 @@ Form
 		showCumulativeDistribution	: false
 		histogramIsBarPlot			: true
 		allowOnlyScaleColumns		: false
-		enabled						: dataSetInfo.dataAvailable
 	}
 
 	LD.LDEstimateParameters { enabled: dataSetInfo.dataAvailable }

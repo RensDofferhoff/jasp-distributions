@@ -78,7 +78,6 @@ Form
 	{
 		distributionName		: "Exponential"
 		formula					: ["λ = ", "β = "][parametrization.currentIndex] + par.value
-		enabled					: dataSetInfo.dataAvailable
 	}
 
 	LD.LDEstimateParameters { enabled: dataSetInfo.dataAvailable }

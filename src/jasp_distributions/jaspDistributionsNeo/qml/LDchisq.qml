@@ -71,7 +71,6 @@ Form
 		distributionName		: "χ²"
 		distributionSimpleName	: "chisq"
 		formula					: "k = " + df.value + ", λ = " + ncp.value
-		enabled					: dataSetInfo.dataAvailable
 	}
 
 	LD.LDEstimateParameters { enabled: dataSetInfo.dataAvailable }

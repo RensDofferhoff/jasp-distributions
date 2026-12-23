@@ -102,7 +102,6 @@ Form
 	{
 		distributionName		: "Normal"
 		formula					: mu.label + " = " + mu.value + ", " + varValue.label + " = " + varValue.value
-		enabled					: dataSetInfo.dataAvailable
 	}
 
 	LD.LDEstimateParameters { enabled: dataSetInfo.dataAvailable; includeUnbiased: true }

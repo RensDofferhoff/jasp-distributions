@@ -58,7 +58,6 @@ Form
 	{
 		distributionName		: "Gumbel"
 		formula					: mu.label + " = " + mu.value + ", " + beta.label + " = " + beta.value
-		enabled					: dataSetInfo.dataAvailable
 	}
 
 	LD.LDEstimateParameters { enabled: dataSetInfo.dataAvailable }

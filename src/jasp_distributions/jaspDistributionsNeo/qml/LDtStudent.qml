@@ -66,7 +66,6 @@ Form
 	{
 		distributionName		: "Student's t"
 		formula					: df.label + " = " + df.value + ", " + location.label + " = " + location.value + ", " + scale.label + " = " + scale.value
-		enabled					: dataSetInfo.dataAvailable
 	}
 
 	LD.LDEstimateParameters { enabled: dataSetInfo.dataAvailable }

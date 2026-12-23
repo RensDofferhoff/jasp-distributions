@@ -63,7 +63,6 @@ Form
 	{
 		distributionName		: "noncentral t"
 		formula					: "df = " + df.value + ", ncp = " + ncp.value
-		enabled					: dataSetInfo.dataAvailable
 	}
 
 	LD.LDEstimateParameters { enabled: dataSetInfo.dataAvailable }

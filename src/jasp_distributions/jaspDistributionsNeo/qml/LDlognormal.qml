@@ -67,7 +67,6 @@ Form
 	{
 		distributionName		: "Log-normal"
 		formula					: mu.label + " = " + mu.value + ", " + sigma.label + " = " + sigma.value
-		enabled					: dataSetInfo.dataAvailable
 	}
 
 	LD.LDEstimateParameters { enabled: dataSetInfo.dataAvailable }

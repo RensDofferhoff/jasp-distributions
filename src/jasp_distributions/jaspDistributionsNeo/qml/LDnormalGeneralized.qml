@@ -75,7 +75,6 @@ Form
 	{
 		distributionName		: "Generalized Normal"
 		formula					: "μ = " + mu.value + ", α = " + alpha.value + ", β = " + beta.value
-		enabled					: dataSetInfo.dataAvailable
 	}
 
 	LD.LDEstimateParameters { enabled: dataSetInfo.dataAvailable }

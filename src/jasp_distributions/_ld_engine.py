@@ -6,6 +6,7 @@ import math
 from typing import Any, Literal, Mapping
 
 import numpy as np
+import polars as pl
 from pydantic import BaseModel, ConfigDict, Field, create_model, field_validator, model_validator
 from scipy import stats
 
@@ -673,11 +674,11 @@ def run_ld_analysis(spec: LDDistSpec, data: jasp.Dataset | None, opts: LDCommonO
         if ftxt:
             report.text("formula_text", f"**Formula**\n\n{ftxt}", title="Formula")
 
-    # 2. Generate Simulated Column into Active Dataset
+    # 2. Generate Simulated Data (column into active dataset, or new live workspace dataset when 0-input/0-row)
     if opts.new_variable_name:
+        rng = np.random.default_rng(opts.seed + (1000 if opts.simulate_now else 0))
         if data is not None and data.num_rows > 0:
             n_gen = min(max(1, opts.sample_size), data.base_rows) if opts.sample_size > 0 else data.base_rows
-            rng = np.random.default_rng(opts.seed + (1000 if opts.simulate_now else 0))
             draws = dist.rvs(rng, n_gen)
             if spec.kind != "continuous":
                 draws = np.round(draws).astype(np.int64)
@@ -692,11 +693,18 @@ def run_ld_analysis(spec: LDDistSpec, data: jasp.Dataset | None, opts: LDCommonO
                 description=f"Simulated sample from {spec.title}",
             )
         else:
-            report.callout(
-                "generate_requires_rows",
-                "Generating a simulated column into the workspace requires an active dataset with at least 1 row.",
-                level="info",
-                title="Generate Variable",
+            n_gen = max(1, int(opts.sample_size)) if opts.sample_size > 0 else 100
+            draws = dist.rvs(rng, n_gen)
+            if spec.kind != "continuous":
+                draws = np.round(draws).astype(np.int64)
+            col_name = opts.new_variable_name.strip() or "sample"
+            report.output_dataset(
+                "simulated_sample_dataset",
+                title=f"{spec.title} ({col_name})",
+                data=pl.DataFrame({col_name: draws}),
+                description=f"Simulated {n_gen}-row sample from {spec.title} (seed={opts.seed}).",
+                column_types={col_name: spec.sim_column_type},  # type: ignore[dict-item]
+                commit="manual",
             )
 
     # 3. Variable-Input Mode (Descriptives, Empirical Plots, MLE, Fit Assessment)

@@ -61,7 +61,6 @@ Form
 	{
 		distributionName		: "Triangular"
 		formula					: a.label + " = " + a.value + ", " + b.label + " = " + b.value + ", " + c.label + " = " + c.value
-		enabled					: dataSetInfo.dataAvailable
 	}
 
 	LD.LDEstimateParameters { enabled: dataSetInfo.dataAvailable }

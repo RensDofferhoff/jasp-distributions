@@ -78,7 +78,6 @@ Form
 	{
 		distributionName		: "Skew t"
 		formula					: "ξ = " + xi.value + ", ω = " + omega.value +  ", α = " + alpha.value + ", df = " + df.value
-		enabled					: dataSetInfo.dataAvailable
 	}
 
 	LD.LDEstimateParameters { enabled: dataSetInfo.dataAvailable }

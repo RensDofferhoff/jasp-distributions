@@ -73,7 +73,6 @@ Form
 	{
 		distributionName		: "Laplace"
 		formula					: "μ = " + mu.value + ", β = " + beta.value
-		enabled					: dataSetInfo.dataAvailable
 	}
 
 	LD.LDEstimateParameters { enabled: dataSetInfo.dataAvailable }

@@ -95,7 +95,6 @@ Form
 	{
 		distributionName		: "Gamma"
 		formula					: shape.label + " = " + shape.value + ", " + par2.label + " = " + par2.value
-		enabled					: dataSetInfo.dataAvailable
 	}
 
 	LD.LDEstimateParameters { enabled: dataSetInfo.dataAvailable }

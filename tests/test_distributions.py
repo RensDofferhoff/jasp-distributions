@@ -714,3 +714,24 @@ def test_ccd_live_qml_nested_components_list_fixed_parameters():
     # Gumbel (2) has 1 fixed + 1 free parameter -> df = 1
     assert rows["Gumbel (2)"]["n_par"] == 1
     assert rows["Gumbel (2)"]["log_lik"] < -155.0
+
+
+def test_ld_generate_sample_without_active_dataset_emits_output_dataset():
+    """With 0-input / empty dataset, LD* `newVariableName` creates a live workspace dataset via output_dataset()."""
+    res = jt.run(
+        MODULE.analyses["LDgaussianunivariate"],
+        pl.DataFrame(),
+        {
+            "newVariableName": "sim_norm",
+            "sampleSize": 75,
+            "seed": 123,
+            "plotPDF": False,
+        },
+    )
+    jt.assert_valid_document(res.document)
+    sim_df = res.output_dataset("simulated_sample_dataset")
+    assert sim_df.height == 75
+    assert sim_df.columns == ["sim_norm"]
+    card = res.node("output_dataset/simulated_sample_dataset")
+    assert isinstance(card, jasp.DatasetOutputNode)
+    assert card.rows == 75 and card.cols == 1

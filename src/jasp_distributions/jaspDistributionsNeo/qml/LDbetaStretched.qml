@@ -72,7 +72,6 @@ Form
 	{
 		distributionName	: "Stretched Beta"
 		formula				: "α = " + alpha.value + ", β = " + beta.value + ", a = " + lowerBound.value + ", b = " + upperBound.value
-		enabled				: dataSetInfo.dataAvailable
 	}
 
 	LD.LDEstimateParameters { enabled: dataSetInfo.dataAvailable }

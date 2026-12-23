@@ -65,7 +65,6 @@ Form
 	{
 		distributionName	: "Beta prime"
 		formula				: "α = " + alpha.value + ", β = " + beta.value
-		enabled				: dataSetInfo.dataAvailable
 	}
 
 	LD.LDEstimateParameters { enabled: dataSetInfo.dataAvailable }

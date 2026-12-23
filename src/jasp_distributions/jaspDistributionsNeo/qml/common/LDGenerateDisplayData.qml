@@ -31,14 +31,14 @@ Section
 	property bool	allowOnlyScaleColumns		: true
 	property bool	suggestScaleColumns			: false
 
-	title: enabled ? qsTr("Generate and Display Data") : qsTr("Generate and Display Data") + " - " + qsTr("[requires a loaded data set]")
+	title: qsTr("Generate and Display Data")
 	Group
 	{
 		Layout.columnSpan: 2
 		title: qsTr("Generate new variable from %1").arg(distributionName) + " (" + formula + ")"
 
-		AddColumnField	{ name: "newVariableName"; text: qsTr("Variable name: "); info: qsTr("Specify the name of the variable. Once filled, creates a column with samples drawn from the specified distribution in the current data set."); fieldWidth: 120; placeholderText: qsTr("e.g., random %1").arg(distributionSimpleName) }
-		IntegerField	{ name: "sampleSize"; label: qsTr("Number of samples: "); info: qsTr("Specify the number of samples."); min: dataSetInfo.dataAvailable ? 1 : 0; defaultValue: dataSetInfo.rowCount; max: dataSetInfo.rowCount }
+		AddColumnField	{ name: "newVariableName"; text: qsTr("Variable name: "); info: qsTr("Specify the name of the variable. Once filled, creates a column in the active dataset or a new live dataset tab when no dataset is loaded."); fieldWidth: 120; placeholderText: qsTr("e.g., random %1").arg(distributionSimpleName) }
+		IntegerField	{ name: "sampleSize"; label: qsTr("Number of samples: "); info: qsTr("Specify the number of samples."); min: 1; defaultValue: dataSetInfo.dataAvailable ? dataSetInfo.rowCount : 100; max: dataSetInfo.dataAvailable ? dataSetInfo.rowCount : 100000 }
 		Button
 		{
 			id: simulateNowButton
@@ -58,6 +58,7 @@ Section
 
 	VariablesForm
 	{
+		enabled: dataSetInfo.dataAvailable
 		preferredHeight: jaspTheme.smallDefaultVariablesFormHeight
 		info: "<h3>" + qsTr("Get variable from data set: ") + "</h3>" + qsTr("Select a variable to display and fit with the theoretical distribution.")
 		visible: true
@@ -72,6 +73,7 @@ Section
 
 	Group
 	{
+		enabled: dataSetInfo.dataAvailable
 		title: qsTr("Statistics")
 		CheckBox
 		{
@@ -92,6 +94,7 @@ Section
 
 	Group
 	{
+		enabled: dataSetInfo.dataAvailable
 		title: qsTr("Plots")
 		CheckBox
 		{
