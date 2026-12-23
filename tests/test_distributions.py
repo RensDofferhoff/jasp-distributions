@@ -735,3 +735,217 @@ def test_ld_generate_sample_without_active_dataset_emits_output_dataset():
     card = res.node("output_dataset/simulated_sample_dataset")
     assert isinstance(card, jasp.DatasetOutputNode)
     assert card.rows == 75 and card.cols == 1
+
+
+# ── Regression Tests (P0-1 Triangular MLE, P0-2 AD Inf, P2 VL6 clip) ─────────
+
+
+def test_p0_1_triangular_mle_converges_past_initial_guess() -> None:
+    """P0-1: Triangular MLE must not stall at initial guess x0 on skewed [0, 1] data."""
+    from scipy import optimize
+
+    from jasp_distributions._families import fit_continuous_mle, triangular_logpdf
+
+    rng = np.random.default_rng(2026)
+    x = rng.beta(2.2, 4.8, size=120)
+    xmin, xmax = float(np.min(x)), float(np.max(x))
+    span = max(xmax - xmin, 1.0)
+
+    # Initial guesses used before optimization (default and median-based)
+    ll_init_default = float(np.sum(triangular_logpdf(x, 0.0, 1.0, 0.5)))
+    ll_init_med = float(np.sum(triangular_logpdf(x, xmin - 0.05 * span, xmax + 0.05 * span, float(np.median(x)))))
+
+    fit = fit_continuous_mle(x, "Triangular")
+    assert fit.converged is True
+    assert fit.params["a"] < xmin <= fit.params["c"] <= xmax < fit.params["b"]
+    assert fit.log_lik > max(ll_init_default, ll_init_med) + 0.5
+    assert all(se is not None and math.isfinite(se) and se > 0.0 for se in fit.se.values())
+
+    # Independent Nelder-Mead reference optimum check
+    eps = 1e-8 * max(1.0, abs(xmin), abs(xmax))
+    ref_bounds = [(xmin - 10.0 * span, xmin - eps), (xmax + eps, xmax + 10.0 * span), (xmin, xmax)]
+    ref = optimize.minimize(
+        lambda th: -float(np.sum(triangular_logpdf(x, th[0], th[1], th[2]))),
+        [xmin - 0.05 * span, xmax + 0.05 * span, float(np.median(x))],
+        method="Nelder-Mead",
+        bounds=ref_bounds,
+        options={"xatol": 1e-10, "fatol": 1e-12, "maxiter": 4000},
+    )
+    assert fit.log_lik == pytest.approx(-float(ref.fun), abs=1e-4)
+
+    # End-to-end via compareContinuousDistributions
+    res = jt.run(
+        compare_continuous_distributions,
+        pl.DataFrame({"x": x}),
+        {
+            "variable": "x",
+            "distributions": [
+                {"value": "#1", "distribution": "Triangular"},
+                {"value": "#2", "distribution": "Uniform"},
+            ],
+            "comparisonTableOrderBy": "aic",
+        },
+    )
+    comp_rows = {r["name"]: r for r in res.table("comparison_table").rows}
+    assert comp_rows["Triangular"]["log_lik"] == pytest.approx(fit.log_lik, abs=1e-6)
+    assert comp_rows["Triangular"]["aic"] == pytest.approx(fit.aic, abs=1e-6)
+
+    # Fixed-parameter boundary edge cases (fixed c outside [xmin, xmax], fixed a == xmin)
+    fit_fix_c_lo = fit_continuous_mle(
+        x, "Triangular", init_params={"a": -0.5, "b": 1.0, "c": xmin - 0.05}, fixed_mask={"c": True}
+    )
+    assert fit_fix_c_lo.converged and math.isfinite(fit_fix_c_lo.log_lik)
+    assert fit_fix_c_lo.params["a"] <= fit_fix_c_lo.params["c"]
+
+    fit_fix_a_min = fit_continuous_mle(
+        x, "Triangular", init_params={"a": xmin, "b": 1.0, "c": 0.5}, fixed_mask={"a": True}
+    )
+    assert fit_fix_a_min.converged and math.isfinite(fit_fix_a_min.log_lik)
+    assert fit_fix_a_min.params["c"] == pytest.approx(xmin, abs=1e-12)
+
+    # Exact Classic parity check on 3-way fixture `x_beta` when available in monorepo
+    dist_arrow = REPO_ROOT / "Tests" / "3way" / "distributions" / "data" / "dist_continuous.arrow"
+    if dist_arrow.is_file():
+        x_beta = pl.read_ipc(dist_arrow)["x_beta"].drop_nulls().to_numpy()
+        fit_beta = fit_continuous_mle(x_beta, "Triangular")
+        assert fit_beta.converged is True
+        assert fit_beta.params["a"] == pytest.approx(0.01336, abs=5e-4)
+        assert fit_beta.params["b"] == pytest.approx(0.85094, abs=5e-4)
+        assert fit_beta.params["c"] == pytest.approx(0.26782, abs=5e-4)
+        assert fit_beta.log_lik == pytest.approx(39.5170, abs=5e-3)
+        assert fit_beta.aic == pytest.approx(-73.0341, abs=5e-3)
+
+
+def test_p0_1_fit_continuous_mle_recovers_from_stalled_lbfgsb(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Hardened fit_continuous_mle detects nit<=1 / zero-movement L-BFGS-B false success and runs derivative-free fallback."""
+    from scipy import optimize
+
+    import jasp_distributions._families as fam
+
+    real_minimize = optimize.minimize
+    df_calls: list[str] = []
+
+    def _stalled_lbfgsb(fun: Any, x0: Any, *args: Any, method: str | None = None, **kwargs: Any) -> Any:
+        if method == "L-BFGS-B":
+            x0_arr = np.asarray(x0, dtype=np.float64).copy()
+            return optimize.OptimizeResult(
+                x=x0_arr,
+                fun=float(fun(x0_arr)),
+                success=True,
+                nit=1,
+                message="SIMULATED STALL AT X0",
+            )
+        df_calls.append(str(method))
+        return real_minimize(fun, x0, *args, method=method, **kwargs)
+
+    monkeypatch.setattr(fam.optimize, "minimize", _stalled_lbfgsb)
+
+    rng = np.random.default_rng(7)
+    x = rng.beta(2.0, 5.0, size=100)
+    fit = fam.fit_continuous_mle(x, "Beta")
+    assert "Nelder-Mead" in df_calls
+    assert fit.converged is True
+    assert fit.params["alpha"] == pytest.approx(2.0, abs=0.6)
+    assert fit.params["beta"] == pytest.approx(5.0, abs=1.5)
+    # Must strictly beat default initial guess (alpha=2, beta=2)
+    ll_init = float(np.sum(eval_logpdf("Beta", "default", {"alpha": 2.0, "beta": 2.0}, x)))
+    assert fit.log_lik > ll_init + 5.0
+
+
+def test_p0_2_ad_stat_boundary_pit_returns_inf_and_clean_pvalue() -> None:
+    """P0-2: ad_stat_from_u returns +Inf (not clamped ~63) when PIT hits 0 or 1, with p = 0.0 and JSON 'Inf'."""
+    import json
+
+    from jasp_distributions._common import (
+        ad_stat_from_u,
+        composite_ad_test,
+        simple_ad_test_from_u,
+    )
+
+    # Lower boundary u == 0.0 (Pareto MLE beta = min(x))
+    u_lo = np.array([0.0, 0.1, 0.25, 0.4, 0.55, 0.7, 0.85, 0.95])
+    assert math.isinf(ad_stat_from_u(u_lo)) and ad_stat_from_u(u_lo) > 0.0
+    stat_lo, p_lo = simple_ad_test_from_u(u_lo)
+    assert math.isinf(stat_lo) and stat_lo > 0.0
+    assert p_lo == 0.0
+
+    # Upper boundary u == 1.0 (Uniform MLE max = max(x))
+    u_hi = np.array([0.05, 0.2, 0.35, 0.5, 0.65, 0.8, 0.9, 1.0])
+    assert math.isinf(ad_stat_from_u(u_hi)) and ad_stat_from_u(u_hi) > 0.0
+    stat_hi, p_hi = simple_ad_test_from_u(u_hi)
+    assert math.isinf(stat_hi) and stat_hi > 0.0
+    assert p_hi == 0.0
+
+    # NaN propagation remains NaN
+    u_nan = np.array([0.1, math.nan, 0.8])
+    assert math.isnan(ad_stat_from_u(u_nan))
+    s_nan, p_nan = simple_ad_test_from_u(u_nan)
+    assert math.isnan(s_nan) and math.isnan(p_nan)
+
+    # Interior PIT values remain finite with valid p-value
+    u_ok = np.linspace(0.05, 0.95, 20)
+    s_ok, p_ok = simple_ad_test_from_u(u_ok)
+    assert math.isfinite(s_ok) and s_ok > 0.0
+    assert 0.0 <= p_ok <= 1.0
+
+    # Composite Braun AD on Uniform and Pareto boundary fits
+    rng = np.random.default_rng(123)
+    x_unif = rng.uniform(0.2, 0.8, size=120)
+    c_stat, c_p = composite_ad_test(
+        x_unif, lambda v: np.clip((v - float(np.min(x_unif))) / (float(np.max(x_unif)) - float(np.min(x_unif))), 0.0, 1.0)
+    )
+    assert math.isinf(c_stat) and c_stat > 0.0
+    assert c_p == 0.0
+
+    # End-to-end LDpareto & CCD Uniform emit JSON `"Inf"` and `p_value == 0.0`
+    x_pareto = 2.0 * (1.0 - rng.uniform(0.0, 0.99, size=100)) ** (-1.0 / 2.5)
+    res_par = jt.run(
+        MODULE.analyses["LDpareto"],
+        pl.DataFrame({"x": x_pareto}),
+        {"variable": "x", "methodMLE": True, "andersonDarling": True},
+    )
+    jt.assert_valid_document(res_par.document)
+    ad_par = next(r for r in res_par.table("mle/fit_assessment/fit_statistics").rows if r["test"] == "Anderson-Darling")
+    assert ad_par["statistic"] == "Inf"
+    assert ad_par["p_value"] == 0.0
+    assert '"Inf"' in res_par.document.model_dump_json()
+
+    res_unif = jt.run(
+        compare_continuous_distributions,
+        pl.DataFrame({"x": x_unif}),
+        {
+            "variable": "x",
+            "distributions": [{"value": "#1", "distribution": "Uniform"}],
+            "goodnessOfFit": True,
+        },
+    )
+    jt.assert_valid_document(res_unif.document)
+    ad_unif = next(r for r in res_unif.table("dist_1_Uniform/goodness_of_fit").rows if r["test"] == "Anderson-Darling")
+    assert ad_unif["statistic"] == "Inf"
+    assert ad_unif["p_value"] == 0.0
+    assert json.loads(res_unif.document.model_dump_json())["status"] == "complete"
+
+
+def test_p2_vl6_discrete_theoretical_pmf_cmf_marks_clipped() -> None:
+    """P2 VL6: All marks in discrete theoretical PMF and CMF charts must set clip=True."""
+    for func_name in ("LDpoisson", "LDbinomial", "LDbernoulli", "LDgeometric"):
+        for highlight in (False, True):
+            res = jt.run(
+                MODULE.analyses[func_name],
+                pl.DataFrame(),
+                {
+                    "plotPMF": True,
+                    "plotCMF": True,
+                    "highlightDensity": highlight,
+                    "highlightProbability": highlight,
+                },
+            )
+            jt.assert_valid_document(res.document)
+            for plot_id in ("plots/pmf", "plots/cmf"):
+                spec = res.plot(plot_id).spec
+                layers = spec.get("layer", [spec])
+                assert len(layers) >= 1
+                for layer in layers:
+                    mark = layer.get("mark")
+                    assert isinstance(mark, dict), f"Expected mark dict in {func_name}/{plot_id}: {mark}"
+                    assert mark.get("clip") is True, f"Missing clip=True in {func_name}/{plot_id} (hl={highlight}): {mark}"

@@ -202,11 +202,12 @@ def ad_stat_from_u(u: np.ndarray) -> float:
     """Compute Anderson-Darling A^2 statistic from uniformized PIT values `u = F(x)`."""
     u_sorted = np.sort(np.asarray(u, dtype=np.float64))
     n = len(u_sorted)
-    if n < 1:
+    if n < 1 or not np.all(np.isfinite(u_sorted)):
         return math.nan
-    u_clip = np.clip(u_sorted, 1e-300, 1.0 - 1e-16)
+    if np.any(u_sorted <= 0.0) or np.any(u_sorted >= 1.0):
+        return math.inf
     i = np.arange(1, n + 1, dtype=np.float64)
-    s = np.mean((2.0 * i - 1.0) * (np.log(u_clip) + np.log1p(-u_clip[::-1])))
+    s = np.mean((2.0 * i - 1.0) * (np.log(u_sorted) + np.log1p(-u_sorted[::-1])))
     val = float(-n - s)
     return val if math.isfinite(val) else math.inf
 
@@ -218,6 +219,8 @@ def simple_ad_test_from_u(u: np.ndarray) -> tuple[float, float]:
     if n < 2:
         return math.nan, math.nan
     a2 = ad_stat_from_u(u_arr)
+    if math.isnan(a2):
+        return math.nan, math.nan
     if not math.isfinite(a2):
         return a2, 0.0
     cdf = _ad_errfix(n, _ad_inf(a2))
@@ -1487,7 +1490,7 @@ def build_theoretical_pmf_chart(
     }
     if has_hl:
         bars_enc["color"] = alt.Color("status:N", title="Region", legend=alt.Legend(title="Region"))
-    bars = alt.Chart(df).mark_bar(opacity=0.85, strokeWidth=0.8).encode(**bars_enc)
+    bars = alt.Chart(df).mark_bar(opacity=0.85, strokeWidth=0.8, clip=True).encode(**bars_enc)
     layers: list[alt.Chart] = [bars]
 
     if highlight_probability:
@@ -1502,7 +1505,7 @@ def build_theoretical_pmf_chart(
             y_lbl = float(in_pmf[peak_idx]) + 0.04 * max(float(np.max(pmf)), 1e-3)
             layers.append(
                 alt.Chart(pl.DataFrame({"k": [k_lbl], "y": [y_lbl], "text": [f"P = {p_sum:.3f}"]}))
-                .mark_text(dy=-8, fontSize=11, fontWeight="bold")
+                .mark_text(dy=-8, fontSize=11, fontWeight="bold", clip=True)
                 .encode(x=alt.X("k:O", title=x_title), y=alt.Y("y:Q", title=y_title), text="text:N")
             )
 
@@ -1520,7 +1523,7 @@ def build_theoretical_pmf_chart(
                         }
                     )
                 )
-                .mark_text(dy=-10, fontSize=10)
+                .mark_text(dy=-10, fontSize=10, clip=True)
                 .encode(x=alt.X("k:O", title=x_title), y=alt.Y("y:Q", title=y_title), text="text:N")
             )
 
@@ -1573,7 +1576,7 @@ def build_theoretical_cmf_chart(
     }
     if has_hl:
         enc["color"] = alt.Color("status:N", title="Region", legend=alt.Legend(title="Region"))
-    bars = alt.Chart(df).mark_bar(opacity=0.85, strokeWidth=0.8).encode(**enc)
+    bars = alt.Chart(df).mark_bar(opacity=0.85, strokeWidth=0.8, clip=True).encode(**enc)
     layers: list[alt.Chart] = [bars]
 
     if highlight_probability:
@@ -1590,7 +1593,7 @@ def build_theoretical_cmf_chart(
                         }
                     )
                 )
-                .mark_text(dy=-8, fontSize=10)
+                .mark_text(dy=-8, fontSize=10, clip=True)
                 .encode(x=alt.X("k:O", title=x_title), y=alt.Y("y:Q", title=y_title), text="text:N")
             )
 

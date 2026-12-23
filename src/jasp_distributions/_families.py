@@ -2098,10 +2098,13 @@ def check_data_support(
         s = float(fixed_params["shift"])
         if xmin < s:
             return f"{spec.display_name} with fixed shift = {s:.4g} requires x ≥ {s:.4g}, but min(x) = {xmin:.4g}."
-    if dist_id == "Pareto" and "beta" in fixed_params:
-        b = float(fixed_params["beta"])
-        if xmin < b:
-            return f"Pareto with fixed scale β = {b:.4g} requires x ≥ {b:.4g}, but min(x) = {xmin:.4g}."
+    if dist_id == "Pareto":
+        if xmin <= 0.0:
+            return f"Pareto requires strictly positive data (x > 0), but min(x) = {xmin:.4g}."
+        if "beta" in fixed_params:
+            b = float(fixed_params["beta"])
+            if xmin < b:
+                return f"Pareto with fixed scale β = {b:.4g} requires x ≥ {b:.4g}, but min(x) = {xmin:.4g}."
     if dist_id == "Frechet" and "theta" in fixed_params:
         th = float(fixed_params["theta"])
         if xmin <= th:
@@ -2121,13 +2124,16 @@ def check_data_support(
             return f"Triangular with fixed a = {fixed_params['a']:.4g} requires x ≥ a, but min(x) = {xmin:.4g}."
         if "b" in fixed_params and xmax > float(fixed_params["b"]):
             return f"Triangular with fixed b = {fixed_params['b']:.4g} requires x ≤ b, but max(x) = {xmax:.4g}."
-    if dist_id == "Amoroso" and "a" in fixed_params and "theta" in fixed_params:
+    if dist_id == "Amoroso" and "a" in fixed_params:
         a = float(fixed_params["a"])
-        th = float(fixed_params["theta"])
-        if th > 0 and xmin <= a:
-            return f"Amoroso with fixed a = {a:.4g}, θ > 0 requires x > a, but min(x) = {xmin:.4g}."
-        if th < 0 and xmax >= a:
-            return f"Amoroso with fixed a = {a:.4g}, θ < 0 requires x < a, but max(x) = {xmax:.4g}."
+        if "theta" in fixed_params:
+            th = float(fixed_params["theta"])
+            if th > 0 and xmin <= a:
+                return f"Amoroso with fixed a = {a:.4g}, θ > 0 requires x > a, but min(x) = {xmin:.4g}."
+            if th < 0 and xmax >= a:
+                return f"Amoroso with fixed a = {a:.4g}, θ < 0 requires x < a, but max(x) = {xmax:.4g}."
+        elif xmin <= a <= xmax:
+            return f"Amoroso with fixed a = {a:.4g} requires all data strictly above or strictly below a, but observed range is [{xmin:.4g}, {xmax:.4g}]."
     return None
 
 
@@ -2533,18 +2539,49 @@ class FitResult:
     message: str = ""
 
 
+_BOUNDARY_CONSTRAINED_DISTS: frozenset[str] = frozenset(
+    {
+        "Triangular",
+        "StretchedBeta",
+        "Amoroso",
+        "Frechet",
+        *_SHIFTED_TO_BASE.keys(),
+    }
+)
+
+
+def _clamp_to_bounds(val: float, lo: float | None, hi: float | None) -> float:
+    """Clamp an initial parameter coordinate safely inside `[lo, hi]`."""
+    if lo is not None and hi is not None:
+        if lo >= hi:
+            return lo
+        margin = min(1e-4 * max(1.0, abs(lo), abs(hi)), 0.25 * (hi - lo))
+        if val < lo:
+            return lo + margin
+        if val > hi:
+            return hi - margin
+        return val
+    if lo is not None and val < lo:
+        return lo + 1e-4 * max(1.0, abs(lo))
+    if hi is not None and val > hi:
+        return hi - 1e-4 * max(1.0, abs(hi))
+    return val
+
+
 def _build_free_bounds(
     x: np.ndarray,
     dist_id: str,
     pspecs: tuple[ParamSpec, ...],
     free_keys: list[str],
     user_init: Mapping[str, float],
+    fixed_vals: Mapping[str, float] | None = None,
 ) -> list[tuple[float | None, float | None]]:
     xmin, xmax = float(np.min(x)), float(np.max(x))
     span = max(xmax - xmin, 1.0)
     eps = 1e-8 * max(1.0, abs(xmin), abs(xmax))
     bounds: list[tuple[float | None, float | None]] = []
     spec_map = {ps.key: ps for ps in pspecs}
+    fixed = fixed_vals or {}
 
     for k in free_keys:
         ps = spec_map[k]
@@ -2558,14 +2595,25 @@ def _build_free_bounds(
             hi = xmin - eps
             lo = xmin - 100.0 * span
         elif dist_id == "Amoroso":
-            th_init = float(user_init.get("theta", 1.0))
+            if "theta" in fixed:
+                th_pos = float(fixed["theta"]) >= 0.0
+            elif "a" in fixed:
+                a_fix = float(fixed["a"])
+                if a_fix <= xmin:
+                    th_pos = True
+                elif a_fix >= xmax:
+                    th_pos = False
+                else:
+                    th_pos = float(user_init.get("theta", 1.0)) >= 0.0
+            else:
+                th_pos = float(user_init.get("theta", 1.0)) >= 0.0
             if k == "theta":
-                if th_init >= 0.0:
+                if th_pos:
                     lo = 1e-7
                 else:
                     hi = -1e-7
             elif k == "a":
-                if th_init >= 0.0:
+                if th_pos:
                     hi = xmin - eps
                 else:
                     lo = xmax + eps
@@ -2577,28 +2625,52 @@ def _build_free_bounds(
         elif dist_id == "StretchedBeta":
             if k == "min":
                 hi = xmin - eps
-                lo = xmin - 20.0 * span
+                if "max" in fixed:
+                    hi = min(hi, float(fixed["max"]) - eps)
+                lo = min(xmin - 20.0 * span, hi - 20.0 * span)
             elif k == "max":
                 lo = xmax + eps
-                hi = xmax + 20.0 * span
+                if "min" in fixed:
+                    lo = max(lo, float(fixed["min"]) + eps)
+                hi = max(xmax + 20.0 * span, lo + 20.0 * span)
         elif dist_id == "Triangular":
             if k == "a":
                 hi = xmin - eps
-                lo = xmin - 10.0 * span
+                if "c" in fixed:
+                    hi = min(hi, float(fixed["c"]))
+                if "b" in fixed:
+                    hi = min(hi, float(fixed["b"]) - eps)
+                lo = min(xmin - 10.0 * span, hi - 10.0 * span)
             elif k == "b":
                 lo = xmax + eps
-                hi = xmax + 10.0 * span
+                if "c" in fixed:
+                    lo = max(lo, float(fixed["c"]))
+                if "a" in fixed:
+                    lo = max(lo, float(fixed["a"]) + eps)
+                hi = max(xmax + 10.0 * span, lo + 10.0 * span)
             elif k == "c":
-                lo = xmin - 10.0 * span
-                hi = xmax + 10.0 * span
+                # Mode MLE always lies in [xmin, xmax] (log-lik is strictly monotone in c outside [xmin, xmax]),
+                # and keeping c inside [xmin, xmax] guarantees a < c < b everywhere in the box (no penalty wall).
+                lo = xmin
+                hi = xmax
+                a_at_xmin = "a" in fixed and float(fixed["a"]) >= xmin
+                b_at_xmax = "b" in fixed and float(fixed["b"]) <= xmax
+                if a_at_xmin and not b_at_xmax:
+                    hi = xmin
+                elif b_at_xmax and not a_at_xmin:
+                    lo = xmax
         elif dist_id == "Pareto" and k == "beta":
-            lo = 1e-8
             hi = xmin
+            lo = min(1e-8, 0.1 * xmin) if xmin > 0.0 else 1e-8
         elif dist_id == "Uniform":
             if k == "min":
                 hi = xmin
+                if "max" in fixed:
+                    hi = min(hi, float(fixed["max"]) - eps)
             elif k == "max":
                 lo = xmax
+                if "min" in fixed:
+                    lo = max(lo, float(fixed["min"]) + eps)
         bounds.append((lo, hi))
     return bounds
 
@@ -2696,7 +2768,7 @@ def fit_continuous_mle(
             best_nll = cand_nll
             converged = True
 
-    bounds = _build_free_bounds(arr, dist_id, pspecs, free_keys, params_init)
+    bounds = _build_free_bounds(arr, dist_id, pspecs, free_keys, params_init, fixed_vals=fixed_vals)
 
     # 2. If not solved analytically, run robust multi-start optimization
     if best_params is None:
@@ -2734,21 +2806,22 @@ def fit_continuous_mle(
         raw_cands = _smart_initial_candidates(arr, dist_id, param_key, params_init, fixed_vals)
         starts: list[np.ndarray] = []
         for c in raw_cands[:max_restarts]:
-            vec = []
-            for idx, k in enumerate(free_keys):
-                v = float(c.get(k, params_init[k]))
-                lo, hi = bounds[idx]
-                if lo is not None and v < lo:
-                    v = lo + 1e-4 * max(1.0, abs(lo))
-                if hi is not None and v > hi:
-                    v = hi - 1e-4 * max(1.0, abs(hi))
-                vec.append(v)
+            vec = [
+                _clamp_to_bounds(float(c.get(k, params_init[k])), bounds[idx][0], bounds[idx][1])
+                for idx, k in enumerate(free_keys)
+            ]
             starts.append(np.array(vec, dtype=np.float64))
 
+        best_vec: np.ndarray | None = None
         for s_idx, x0 in enumerate(starts):
             jasp.check_cancelled()
             # Evaluate initial point; if invalid skip L-BFGS-B start unless fallback
             f0 = _nll(x0)
+            if math.isfinite(f0) and f0 < best_nll and f0 < 1e29:
+                best_nll = f0
+                best_vec = x0.copy()
+                best_params = _assemble(x0)
+                converged = False
             if f0 >= 1e29 and s_idx > 0:
                 continue
             try:
@@ -2759,47 +2832,103 @@ def fit_continuous_mle(
                     bounds=bounds,
                     options={"ftol": 1e-12, "gtol": 1e-8, "maxiter": 400},
                 )
-                if math.isfinite(float(res.fun)) and float(res.fun) < best_nll and float(res.fun) < 1e29:
-                    best_nll = float(res.fun)
-                    best_params = _assemble(res.x)
-                    converged = bool(res.success) or converged
+                fun_val = float(res.fun)
+                nit = int(getattr(res, "nit", 0))
+                moved = not np.allclose(res.x, x0, rtol=1e-7, atol=1e-9)
+                near_penalty = (not math.isfinite(fun_val)) or (fun_val >= 1e28)
+                genuinely_converged = bool(res.success) and nit > 1 and moved and not near_penalty
+                if math.isfinite(fun_val) and fun_val < 1e29:
+                    if fun_val < best_nll:
+                        best_nll = fun_val
+                        best_vec = res.x.copy()
+                        best_params = _assemble(res.x)
+                        converged = genuinely_converged
+                    elif genuinely_converged and abs(fun_val - best_nll) <= 1e-12 * max(1.0, abs(best_nll)):
+                        converged = True
             except Exception:
                 pass
 
-        # Nelder-Mead fallback / polish if needed (or if not converged)
-        if best_params is None or not converged:
-            x0_nm = (
-                np.array([best_params[k] for k in free_keys], dtype=np.float64)
-                if best_params is not None
-                else starts[0]
-            )
+        # Derivative-free fallback / refinement when L-BFGS-B stalled (nit <= 1, negligible movement,
+        # or non-convergence) or for boundary-constrained families that benefit from direct search.
+        needs_df = best_params is None or not converged or dist_id in _BOUNDARY_CONSTRAINED_DISTS
+        if needs_df:
+            x0_df = best_vec.copy() if best_vec is not None else starts[0].copy()
+            df_improved = False
+
             try:
                 jasp.check_cancelled()
                 res_nm = optimize.minimize(
                     _nll,
-                    x0_nm,
+                    x0_df,
                     method="Nelder-Mead",
                     bounds=bounds,
                     options={"xatol": 1e-8, "fatol": 1e-10, "maxiter": 1500},
                 )
-                if math.isfinite(float(res_nm.fun)) and float(res_nm.fun) < best_nll and float(res_nm.fun) < 1e29:
-                    best_nll = float(res_nm.fun)
-                    best_params = _assemble(res_nm.x)
-                    converged = bool(res_nm.success)
-                    # Final L-BFGS-B polish from Nelder-Mead solution
+                nm_fun = float(res_nm.fun)
+                if math.isfinite(nm_fun) and nm_fun < 1e29:
+                    if nm_fun < best_nll:
+                        best_nll = nm_fun
+                        best_vec = res_nm.x.copy()
+                        best_params = _assemble(res_nm.x)
+                        converged = bool(res_nm.success)
+                        df_improved = True
+                    elif (
+                        not converged
+                        and bool(res_nm.success)
+                        and abs(nm_fun - best_nll) <= 1e-9 * max(1.0, abs(best_nll))
+                    ):
+                        converged = True
+            except Exception:
+                pass
+
+            # Secondary Powell fallback if still unconverged or infeasible
+            if best_params is None or not converged:
+                x0_pw = best_vec.copy() if best_vec is not None else starts[0].copy()
+                try:
+                    jasp.check_cancelled()
+                    res_pw = optimize.minimize(
+                        _nll,
+                        x0_pw,
+                        method="Powell",
+                        bounds=bounds,
+                        options={"xtol": 1e-8, "ftol": 1e-10, "maxiter": 1500},
+                    )
+                    pw_fun = float(res_pw.fun)
+                    if math.isfinite(pw_fun) and pw_fun < 1e29:
+                        if pw_fun < best_nll:
+                            best_nll = pw_fun
+                            best_vec = res_pw.x.copy()
+                            best_params = _assemble(res_pw.x)
+                            converged = bool(res_pw.success)
+                            df_improved = True
+                        elif (
+                            not converged
+                            and bool(res_pw.success)
+                            and abs(pw_fun - best_nll) <= 1e-9 * max(1.0, abs(best_nll))
+                        ):
+                            converged = True
+                except Exception:
+                    pass
+
+            # Final L-BFGS-B polish whenever derivative-free found a strictly better solution
+            if df_improved and best_vec is not None:
+                try:
+                    jasp.check_cancelled()
                     res_p = optimize.minimize(
                         _nll,
-                        res_nm.x,
+                        best_vec,
                         method="L-BFGS-B",
                         bounds=bounds,
                         options={"ftol": 1e-13, "gtol": 1e-9, "maxiter": 250},
                     )
-                    if math.isfinite(float(res_p.fun)) and float(res_p.fun) <= best_nll:
-                        best_nll = float(res_p.fun)
+                    p_fun = float(res_p.fun)
+                    if math.isfinite(p_fun) and p_fun <= best_nll and p_fun < 1e29:
+                        best_nll = p_fun
+                        best_vec = res_p.x.copy()
                         best_params = _assemble(res_p.x)
                         converged = True
-            except Exception:
-                pass
+                except Exception:
+                    pass
 
     if best_params is None or not math.isfinite(best_nll) or best_nll >= 1e29:
         raise ValueError(
